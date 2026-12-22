@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Signal City</title>
+<style>body{margin:0;overflow:hidden;font:13px system-ui}
+#side{position:fixed;top:12px;left:12px;width:190px;background:#0f172ae6;color:#e2e8f0;border-radius:10px;padding:12px}
+button{width:100%;margin:3px 0;padding:6px}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.156.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.156.0/examples/jsm/"}}</script>
+</head><body>
+<div id="side"><b>Signal City</b><div id="info"></div>
+<button id="pause">Pause</button><button id="night">Day / Night</button><button id="top">Top View</button><button id="reset">Reset View</button></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 500);
+const HOME = new THREE.Vector3(28, 26, 32);
+camera.position.copy(HOME);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.8);
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(20, 30, 10);
+scene.add(ambient, sun);
+
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  uniforms: { night: { value: 0 } },
+  vertexShader: `
+    varying vec3 vPos;
+    void main() {
+      vPos = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform float night;
+    varying vec3 vPos;
+    void main() {
+      float h = max(normalize(vPos).y, 0.0);
+      vec3 day = mix(vec3(0.80, 0.90, 1.0), vec3(0.25, 0.55, 0.95), h);
+      vec3 dark = mix(vec3(0.10, 0.12, 0.25), vec3(0.01, 0.01, 0.05), h);
+      gl_FragColor = vec4(mix(day, dark, night), 1.0);
+    }`
+});
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), skyMat));
+
+function box(w, h, d, colour, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: colour }));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+box(70, 0.2, 70, 0x4d7c46, 0, -0.2, 0);
+box(70, 0.2, 8, 0x333940, 0, -0.08, 0);
+box(8, 0.2, 70, 0x333940, 0, -0.06, 0);
+for (let i = 7; i < 34; i += 4) for (const s of [-1, 1]) {
+  box(2, 0.05, 0.2, 0xffffff, s * i, 0.07, 0);
+  box(0.2, 0.05, 2, 0xffffff, 0, 0.07, s * i);
+}
+for (const x of [-24, -17, -10, 10, 17, 24]) for (const z of [-24, -17, -10, 10, 17, 24]) {
+  const h = 2 + Math.random() * 7;
+  box(4, h, 4, new THREE.Color().setHSL(Math.random(), 0.3, 0.6), x, h / 2, z);
+}
+
+const lamps = [];
+for (const [x, z, axis] of [[-5, 5, 'x'], [5, -5, 'x'], [5, 5, 'z'], [-5, -5, 'z']]) {
+  box(0.2, 3, 0.2, 0x222222, x, 1.5, z);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 16), new THREE.MeshBasicMaterial());
+  lamp.position.set(x, 3.3, z); lamp.userData.axis = axis; scene.add(lamp); lamps.push(lamp);
+}
+
+// cars drive on the left, as in India
+const cars = [];
+const ROUTES = [['x', 1, -2], ['x', -1, 2], ['z', 1, 2], ['z', -1, -2]];
+ROUTES.forEach(([axis, dir, lane]) => {
+  for (let i = 0; i < 3; i++) {
+    const car = new THREE.Group();
+    box(2.4, 0.7, 1.3, new THREE.Color().setHSL(Math.random(), 0.8, 0.5), 0, 0.6, 0, car);
+    box(1.2, 0.5, 1.2, 0xdbeafe, -0.2, 1.2, 0, car);
+    if (axis === 'z') car.rotation.y = -dir * Math.PI / 2;
+    else if (dir < 0) car.rotation.y = Math.PI;
+    car.userData = { axis, dir, pos: -30 + i * 9 };
+    car.position[axis === 'x' ? 'z' : 'x'] = lane;
+    scene.add(car); cars.push(car);
+  }
+});
+
+let time = 0, running = true;
+function signalState(axis) {
+  const t = (time + (axis === 'x' ? 0 : 8)) % 16;
+  return t < 6 ? 'green' : t < 8 ? 'yellow' : 'red';
+}
+function moveCar(car, dt) {
+  const d = car.userData, STOP = -6;
+  let next = d.pos + 7 * dt;
+  if (signalState(d.axis) !== 'green' && d.pos <= STOP && next > STOP) next = STOP;
+  for (const o of cars) {
+    const u = o.userData;
+    if (o !== car && u.axis === d.axis && u.dir === d.dir && u.pos > d.pos && next > u.pos - 3.2)
+      next = Math.max(d.pos, u.pos - 3.2);
+  }
+  if (next > 32) next = -32;
+  d.pos = next;
+  car.position[d.axis] = d.pos * d.dir;
+}
+
+document.getElementById('pause').onclick = e => { running = !running; e.target.textContent = running ? 'Pause' : 'Resume'; };
+document.getElementById('night').onclick = () => {
+  const n = 1 - skyMat.uniforms.night.value;
+  skyMat.uniforms.night.value = n;
+  ambient.intensity = n ? 0.35 : 0.8; sun.intensity = n ? 0.2 : 1.6;
+};
+document.getElementById('top').onclick = () => { camera.position.set(0, 55, 0.1); controls.target.set(0, 0, 0); };
+document.getElementById('reset').onclick = () => { camera.position.copy(HOME); controls.target.set(0, 0, 0); };
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (running) { time += dt; cars.forEach(c => moveCar(c, dt)); }
+  lamps.forEach(l => l.material.color.set({ green: 0x22c55e, yellow: 0xfacc15, red: 0xef4444 }[signalState(l.userData.axis)]));
+  document.getElementById('info').textContent = `East-West: ${signalState('x')} | North-South: ${signalState('z')}`;
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+animate();
+</script></body></html>
